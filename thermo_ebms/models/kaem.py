@@ -77,40 +77,41 @@ class KAEM(nnx.Module):
 		#
 		#   self.ebm.domain_update(z)
 
-	def make_lut(self, lut_size=256) -> np.ndarray:
+	def make_lut(self, lut_size=256) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
 		"""
-		Returns numpy arrays for HLS LUT
-
-		lut: (L, Q, P)
-		z_grid: (Q, P, L)
-		pdf: (Q, P, L)
+		Inverse-CDF LUT + density.
+		    lut : (Q, P, L)
+		    z_grid : (G, Q, P)
+		    pdf : (G, Q, P)
 		"""
+		Q, P = self.ebm.Q, self.ebm.P
 		u = jnp.broadcast_to(
 			jnp.expand_dims(jnp.linspace(0.0, 1.0, lut_size), (1, 2, 3)),
-			(lut_size, self.ebm.Q, self.ebm.P, 1),
+			(lut_size, Q, P, 1),
 		)
 
-		z_grid = self.ebm.nodes
+		z_nodes = self.ebm.nodes
 		sigma = self.ebm.sigma
 		log_p0 = (
-			-0.5 * (z_grid / sigma) ** 2 - jnp.log(sigma) - 0.5 * jnp.log(2.0 * jnp.pi)
+			-0.5 * (z_nodes / sigma) ** 2 - jnp.log(sigma) - 0.5 * jnp.log(2.0 * jnp.pi)
 		)
-
-		pdf = self.ebm.weights * jnp.exp(self.ebm(z_grid) + log_p0)
-		cdf = jnp.cumsum(pdf, axis=0)
-
+		mass = self.ebm.weights * jnp.exp(self.ebm(z_nodes) + log_p0)
+		cdf = jnp.cumsum(mass, axis=0)
 		cdf = cdf / jnp.maximum(cdf[-1, :, :, :], 1e-12)
-		cdf = jnp.repeat(cdf, lut_size, axis=1)
-		z_rep = jnp.repeat(z_grid, lut_size, axis=1)
-		lut = self.invert_cdf(u, cdf.transpose(1, 2, 3, 0), z_rep.transpose(1, 2, 3, 0))
-
-		lut = np.asarray(
-			lut.reshape(self.ebm.Q, self.ebm.P, lut_size), dtype=np.float32
+		cdf_rep = jnp.repeat(cdf, lut_size, axis=1)
+		z_rep = jnp.repeat(z_nodes, lut_size, axis=1)
+		inv = self.invert_cdf(
+			u, cdf_rep.transpose(1, 2, 3, 0), z_rep.transpose(1, 2, 3, 0)
 		)
-		z_grid = np.asarray(z_grid, dtype=np.float32).squeeze(axis=1)
+
+		inv = np.asarray(inv, dtype=np.float32)[:, 0, :, :]
+		lut = np.ascontiguousarray(inv.transpose(1, 2, 0))
+		z_grid = np.asarray(z_nodes, dtype=np.float32).squeeze(axis=1)
 		pdf = np.asarray(
-			pdf / jnp.sum(pdf, axis=0, keepdims=True), dtype=np.float32
+			mass / jnp.maximum(jnp.sum(mass, axis=0, keepdims=True), 1e-12),
+			dtype=np.float32,
 		).squeeze(axis=1)
+
 		return lut, z_grid, pdf
 
 	@nnx.jit(static_argnames=("N",))
