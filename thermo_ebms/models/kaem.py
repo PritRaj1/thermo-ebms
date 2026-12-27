@@ -78,7 +78,13 @@ class KAEM(nnx.Module):
 		#   self.ebm.domain_update(z)
 
 	def make_lut(self, lut_size=256) -> np.ndarray:
-		"""Returns numpy array for HLS LUT"""
+		"""
+		Returns numpy arrays for HLS LUT
+
+		lut: (L, Q, P)
+		z_grid: (Q, P, L)
+		pdf: (Q, P, L)
+		"""
 		u = jnp.broadcast_to(
 			jnp.expand_dims(jnp.linspace(0.0, 1.0, lut_size), (1, 2, 3)),
 			(lut_size, self.ebm.Q, self.ebm.P, 1),
@@ -92,13 +98,20 @@ class KAEM(nnx.Module):
 
 		pdf = self.ebm.weights * jnp.exp(self.ebm(z_grid) + log_p0)
 		cdf = jnp.cumsum(pdf, axis=0)
+
 		cdf = cdf / jnp.maximum(cdf[-1, :, :, :], 1e-12)
 		cdf = jnp.repeat(cdf, lut_size, axis=1)
-		z_grid = jnp.repeat(z_grid, lut_size, axis=1)
-		lut = self.invert_cdf(
-			u, cdf.transpose(1, 2, 3, 0), z_grid.transpose(1, 2, 3, 0)
+		z_rep = jnp.repeat(z_grid, lut_size, axis=1)
+		lut = self.invert_cdf(u, cdf.transpose(1, 2, 3, 0), z_rep.transpose(1, 2, 3, 0))
+
+		lut = np.asarray(
+			lut.reshape(self.ebm.Q, self.ebm.P, lut_size), dtype=np.float32
 		)
-		return np.asarray(lut.reshape(self.ebm.Q, self.ebm.P, lut_size))
+		z_grid = np.asarray(z_grid, dtype=np.float32).squeeze(axis=1)
+		pdf = np.asarray(
+			pdf / jnp.sum(pdf, axis=0, keepdims=True), dtype=np.float32
+		).squeeze(axis=1)
+		return lut, z_grid, pdf
 
 	@nnx.jit(static_argnames=("N",))
 	def _fwd(self, key: jax.Array, N: int) -> jax.Array:

@@ -360,8 +360,11 @@ class ebmTrainer:
 		self.ckpt_manager.wait_until_finished()
 
 		if self.is_host0 and (self.model_type == "kaem") and self.st.model.ebm.mixture:
-			lut = self.st.model.make_lut()
+			lut, z, pdf = self.st.model.make_lut()
 			np.save(self.logdir / "inv_cdf_lut.npy", lut)
+			np.save(self.logdir / "pdf_z.npy", z)
+			np.save(self.logdir / "pdf.npy", pdf)
+
 			alpha = np.asarray(self.st.model.ebm.alpha.squeeze())
 			np.save(self.logdir / "mixture_alpha.npy", alpha)
 
